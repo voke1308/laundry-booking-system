@@ -1,96 +1,52 @@
-# 🧺 Laundry Booking System (MERN Stack)
+# Laundry Slot Booking System
 
-## 📌 Overview
+A MERN app for booking a laundry pickup. Choose a service, enter item quantities, and select an available pickup window. The order board groups bookings by status and lets the operator update or delete them.
 
-A full-stack web application for managing laundry service bookings with dynamic pricing and scheduling. Users can create bookings, select services, and track order status.
+- **React and Vite** render the booking form, live estimate, availability, and order board.
+- **Express and Joi** validate contact details, item quantities, pickup dates, and service choices. The API calculates the final price using the same rate catalog it sends to the form.
+- **MongoDB and Mongoose** store bookings. A partial unique index reserves one order per date and pickup window, including when requests arrive concurrently. Cancelling or deleting a booking releases the window. Existing bookings with only a pickup date remain visible.
 
----
+## Run locally
 
-## 🚀 Features
+Requirements are Node.js 20.19+ or 22.12+ and MongoDB 6.0+. Start MongoDB on `127.0.0.1:27017` or set `MONGODB_URI` in `backend/.env`.
 
-* Create and manage laundry bookings
-* Dynamic pricing based on service type and items
-* RESTful API for booking operations
-* Booking status tracking (pending, in-progress, completed, cancelled)
-* Input validation and error handling
-
----
-
-## 🛠️ Tech Stack
-
-* Frontend: React.js
-* Backend: Node.js, Express.js
-* Database: MongoDB, Mongoose
-* Validation: Joi
-
----
-
-## ⚙️ How It Works
-
-### Backend:
-
-* Handles booking logic and API endpoints
-* Stores data in MongoDB
-* Calculates price based on selected services
-
-### Frontend:
-
-* User interface for booking and viewing services
-* Sends requests to backend APIs
-
----
-
-## ▶️ How to Run
-
-### 1. Backend
+In one terminal, start the API:
 
 ```bash
 cd backend
-npm install
+npm ci
 npm start
 ```
 
-### 2. Frontend
+In another terminal, start Vite:
 
 ```bash
 cd frontend
-npm install
-npm start
+npm ci
+npm run dev
 ```
 
----
+Open [localhost:5173](http://localhost:5173). Vite forwards `/api` to `127.0.0.1:5000`. If you change the backend `PORT`, set `LAUNDRY_API_TARGET` in the frontend terminal before starting Vite. Run `npm run build` in `frontend` to create the production assets.
 
-## 🧠 Architecture
+## Demo
 
-Frontend (React) → Backend (Express API) → MongoDB Database
+1. Pick **Wash & Fold** and enter two shirts and one towel. The estimate is **₹105**.
+2. Select a date at least seven days ahead and choose one of the available IST windows.
+3. Book the pickup and find it under **Pending**. Move it to **In Progress**, **Completed**, or **Cancelled**.
+4. Reopen the same pickup date after cancellation to see the window available again.
 
----
+Use fictional contact details for this local demo. The order board and its API have no user accounts or role-based access. The API binds to localhost.
 
-## ⚠️ Limitations
+## API
 
-* No authentication system
-* No payment integration
+| Method | Path | Purpose |
+| --- | --- | --- |
+| GET | `/api/health` | Check that the API is running |
+| GET | `/api/bookings/options` | Get service rates, quantity limits, and the earliest pickup date |
+| GET | `/api/bookings/slots?date=YYYY-MM-DD` | List open pickup windows |
+| POST | `/api/bookings` | Create a booking with a `pickupDate` and `pickupSlot` |
+| GET | `/api/bookings` | List bookings newest first |
+| PATCH | `/api/bookings/:id/status` | Set the booking status |
+| DELETE | `/api/bookings/:id` | Delete a booking |
 
----
-
-## 🚀 Future Improvements
-
-* Add user authentication
-* Online payment integration
-* Admin dashboard
-* Deployment (cloud hosting)
-
----
-
-## 📊 Learning Outcomes
-
-* Full-stack application development
-* REST API design
-* Database schema modeling
-* Input validation and error handling
-
----
-
-## 👨‍💻 Author
-
-Prajin R
+If another request takes the same pickup window, the API returns `409 Conflict` and the form refreshes the available windows. The demo uses three fixed windows per day with one booking per window.
