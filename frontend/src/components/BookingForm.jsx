@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import api from '../lib/api.js';
+import api from '../api.js';
 
 const INR = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR' });
 
