@@ -1,198 +1,137 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import api from '../api.js';
 
 const INR = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR' });
-
-const ITEM_PRICES = {
-  WASH_FOLD: {
-    shirt: 40,
-    pant: 50,
-    tshirt: 35,
-    jeans: 60,
-    bedsheet: 80,
-    towel: 25,
-    dress: 70,
-    sweater: 90,
-  },
-  WASH_IRON: {
-    shirt: 60,
-    pant: 70,
-    tshirt: 50,
-    jeans: 80,
-    bedsheet: 120,
-    towel: 35,
-    dress: 100,
-    sweater: 130,
-  },
-  DRY_CLEAN: {
-    suit: 250,
-    blazer: 200,
-    coat: 300,
-    dress: 220,
-    curtain: 180,
-    blanket: 350,
-  },
+const services = { WASH_FOLD: 'Wash & Fold', WASH_IRON: 'Wash & Iron', DRY_CLEAN: 'Dry Clean' };
+const initialForm = {
+  name: '', phone: '', address: '', serviceType: 'WASH_FOLD', pickupDate: '', pickupSlot: '',
 };
 
-function minPickupDateStr() {
-  const d = new Date();
-  d.setHours(0, 0, 0, 0);
-  d.setDate(d.getDate() + 7);
-  const yyyy = d.getFullYear();
-  const mm = String(d.getMonth() + 1).padStart(2, '0');
-  const dd = String(d.getDate()).padStart(2, '0');
-  return `${yyyy}-${mm}-${dd}`;
-}
-
-export default function BookingForm({ onCreated }) {
-  const [form, setForm] = useState({
-    name: '',
-    phone: '',
-    address: '',
-    serviceType: 'WASH_FOLD',
-    pickupDate: '',
-  });
+export default function BookingForm({ onCreated, reloadKey }) {
+  const [form, setForm] = useState(initialForm);
+  const [options, setOptions] = useState(null);
   const [items, setItems] = useState({});
-  const [loading, setLoading] = useState(false);
-  const minDate = useMemo(() => minPickupDateStr(), []);
+  const [availability, setAvailability] = useState(null);
+  const [slotRefresh, setSlotRefresh] = useState(0);
+  const [saving, setSaving] = useState(false);
+  const [message, setMessage] = useState('');
+  const [error, setError] = useState('');
 
-  const availableItems = useMemo(() => ITEM_PRICES[form.serviceType] || {}, [form.serviceType]);
+  useEffect(() => {
+    const controller = new AbortController();
+    const { signal } = controller;
+    api.get('/bookings/options', { signal })
+      .then(({ data }) => setOptions(data))
+      .catch(() => { if (!signal.aborted) setError('Could not load booking options. Refresh to retry.'); });
+    return () => controller.abort();
+  }, []);
 
-  const price = useMemo(() => {
-    let total = 0;
-    for (const [itemType, quantity] of Object.entries(items)) {
-      const qty = Number(quantity) || 0;
-      const itemPrice = availableItems[itemType] || 0;
-      total += qty * itemPrice;
-    }
-    return Math.max(0, Math.round(total * 100) / 100);
-  }, [items, availableItems]);
-
-  function handleChange(e) {
-    const { name, value } = e.target;
-    setForm((f) => ({ ...f, [name]: value }));
-    if (name === 'serviceType') {
-      setItems({});
-    }
-  }
-
-  function handleItemChange(itemType, value) {
-    const qty = Math.max(0, parseInt(value || '0', 10));
-    setItems((prev) => ({ ...prev, [itemType]: qty }));
-  }
-
-  async function handleSubmit(e) {
-    e.preventDefault();
-    if (!form.pickupDate) {
-      alert('Please select a pickup date.');
-      return;
-    }
-
-    const hasItems = Object.values(items).some((qty) => qty > 0);
-    if (!hasItems) {
-      alert('Please select at least one item.');
-      return;
-    }
-
-    setLoading(true);
-    try {
-      // Filter out items with 0 or empty quantities
-      const filteredItems = {};
-      for (const [key, value] of Object.entries(items)) {
-        const qty = Number(value) || 0;
-        if (qty > 0) {
-          filteredItems[key] = qty;
+  useEffect(() => {
+    if (!form.pickupDate) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    api.get('/bookings/slots', { params: { date: form.pickupDate }, signal })
+      .then(({ data }) => {
+        setAvailability({ date: form.pickupDate, slots: data.slots });
+        setForm((current) => current.pickupDate === form.pickupDate && !data.slots.includes(current.pickupSlot)
+          ? { ...current, pickupSlot: '' }
+          : current);
+      })
+      .catch((err) => {
+        if (!signal.aborted) {
+          setAvailability({ date: form.pickupDate, slots: [] });
+          setError(err.response?.data?.message || 'Could not load pickup windows.');
         }
-      }
+      });
+    return () => controller.abort();
+  }, [form.pickupDate, reloadKey, slotRefresh]);
 
-      const payload = {
-        name: form.name.trim(),
-        phone: form.phone.trim(),
-        address: form.address.trim(),
-        serviceType: form.serviceType,
-        items: filteredItems,
-        pickupDate: form.pickupDate,
-      };
-      await api.post('/bookings', payload);
-      setForm({ name: '', phone: '', address: '', serviceType: 'WASH_FOLD', pickupDate: '' });
+  const prices = options?.prices[form.serviceType] ?? {};
+  const estimate = Object.entries(items).reduce((total, [item, quantity]) => total + (prices[item] || 0) * quantity, 0);
+  const slots = availability?.date === form.pickupDate ? availability.slots : null;
+
+  function change({ target: { name, value } }) {
+    setForm((current) => ({
+      ...current,
+      [name]: value,
+      ...(name === 'pickupDate' ? { pickupSlot: '' } : {}),
+    }));
+    if (name === 'serviceType') setItems({});
+    if (name === 'pickupDate') setAvailability(null);
+    setError('');
+    setMessage('');
+  }
+
+  async function submit(event) {
+    event.preventDefault();
+    const selectedItems = Object.fromEntries(Object.entries(items).filter(([, quantity]) => quantity > 0));
+    if (!Object.keys(selectedItems).length) {
+      setError('Select at least one item.');
+      return;
+    }
+    setSaving(true);
+    setError('');
+    setMessage('');
+    try {
+      const { data } = await api.post('/bookings', { ...form, items: selectedItems });
+      setMessage(`Booked for ${form.pickupDate}, ${form.pickupSlot} IST. Total ${INR.format(data.price)}.`);
+      setForm(initialForm);
+      setAvailability(null);
       setItems({});
-      onCreated && onCreated();
+      onCreated();
     } catch (err) {
-      console.error('Booking error:', err);
-      console.error('Error response:', err?.response?.data);
-      const msg = err?.response?.data?.message || 'Failed to create booking';
-      const details = err?.response?.data?.details;
-      if (details) {
-        console.error('Validation details:', details);
+      setError(err.response?.data?.message || 'Could not create the booking.');
+      if (err.response?.status === 409) {
+        setForm((current) => ({ ...current, pickupSlot: '' }));
+        setAvailability(null);
+        setSlotRefresh((current) => current + 1);
       }
-      alert(msg);
     } finally {
-      setLoading(false);
+      setSaving(false);
     }
   }
 
   return (
-    <form onSubmit={handleSubmit}>
+    <form onSubmit={submit}>
       <div className="row">
-        <div>
-          <label>Name</label>
-          <input name="name" value={form.name} onChange={handleChange} required />
-        </div>
-        <div>
-          <label>Phone (10 digits)</label>
-          <input name="phone" value={form.phone} onChange={handleChange} pattern="\d{10}" required />
-        </div>
+        <label>Name<input name="name" value={form.name} onChange={change} minLength={2} maxLength={120} required /></label>
+        <label>Phone<input name="phone" type="tel" inputMode="numeric" pattern="[0-9]{10}" value={form.phone} onChange={change} required /></label>
       </div>
-
-      <div>
-        <label>Address</label>
-        <textarea name="address" value={form.address} onChange={handleChange} required />
-      </div>
-
+      <label>Pickup address<textarea name="address" value={form.address} onChange={change} minLength={5} maxLength={500} required /></label>
       <div className="row">
-        <div>
-          <label>Service Type</label>
-          <select name="serviceType" value={form.serviceType} onChange={handleChange}>
-            <option value="WASH_FOLD">Wash & Fold</option>
-            <option value="WASH_IRON">Wash & Iron</option>
-            <option value="DRY_CLEAN">Dry Clean</option>
+        <label>Service
+          <select name="serviceType" value={form.serviceType} onChange={change}>
+            {Object.entries(services).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
           </select>
-        </div>
-        <div>
-          <label>Pickup Date</label>
-          <input name="pickupDate" type="date" min={minDate} value={form.pickupDate} onChange={handleChange} required />
-        </div>
+        </label>
+        <label>Pickup date
+          <input name="pickupDate" type="date" value={form.pickupDate} min={options?.minPickupDate} onChange={change} required disabled={!options} />
+        </label>
+        <label>Pickup window (IST)
+          <select name="pickupSlot" value={form.pickupSlot} onChange={change} disabled={!slots?.length} required>
+            <option value="">{!form.pickupDate ? 'Select a date' : !slots ? 'Loading windows…' : slots.length ? 'Select a window' : 'No windows available'}</option>
+            {slots?.map((slot) => <option key={slot} value={slot}>{slot}</option>)}
+          </select>
+        </label>
       </div>
-
-      <div>
-        <label>Select Items</label>
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(180px, 1fr))', gap: '12px', marginTop: '8px' }}>
-          {Object.entries(availableItems).map(([itemType, itemPrice]) => (
-            <div key={itemType} style={{ padding: '8px', border: '1px solid #e5e7eb', borderRadius: '6px' }}>
-              <div style={{ fontWeight: 600, textTransform: 'capitalize', marginBottom: '4px' }}>{itemType}</div>
-              <div className="muted" style={{ fontSize: '12px', marginBottom: '6px' }}>{INR.format(itemPrice)} each</div>
-              <input
-                type="number"
-                min="0"
-                step="1"
-                value={items[itemType] || ''}
-                onChange={(e) => handleItemChange(itemType, e.target.value)}
-                style={{ width: '100%' }}
-              />
-            </div>
+      <fieldset>
+        <legend>Items</legend>
+        <div className="items">
+          {Object.entries(prices).map(([item, price]) => (
+            <label key={item}>
+              <span className="item-name">{item}</span> <span className="muted">{INR.format(price)} each</span>
+              <input aria-label={item + ' quantity'} type="number" min="0" max={options.maxQuantity} step="1" value={items[item] || ''}
+                onChange={(event) => setItems((current) => ({ ...current, [item]: event.target.valueAsNumber || 0 }))} />
+            </label>
           ))}
         </div>
+      </fieldset>
+      <div className="form-footer">
+        <strong>Estimated total {INR.format(estimate)}</strong>
+        <button type="submit" disabled={saving || !form.pickupSlot}>{saving ? 'Saving…' : 'Book pickup'}</button>
       </div>
-
-      <div className="row" style={{ alignItems: 'center', marginTop: '16px' }}>
-        <div>
-          <label>Estimated Price</label>
-          <div style={{ fontSize: '20px', fontWeight: 'bold' }}>{INR.format(price)}</div>
-        </div>
-        <div style={{ textAlign: 'right' }}>
-          <button type="submit" disabled={loading}>{loading ? 'Saving...' : 'Create Booking'}</button>
-        </div>
-      </div>
+      {error && <p className="error" role="alert">{error}</p>}
+      {message && <p role="status">{message}</p>}
     </form>
   );
 }

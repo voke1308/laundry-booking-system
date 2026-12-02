@@ -2,45 +2,44 @@ import React, { useEffect, useMemo, useState } from 'react';
 import api from '../api.js';
 
 const INR = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR' });
+const pickupDate = new Intl.DateTimeFormat('en-IN', { dateStyle: 'medium', timeZone: 'Asia/Kolkata' });
 const STATUSES = ['pending', 'in-progress', 'completed', 'cancelled'];
 
-export default function BookingList({ reloadKey }) {
+export default function BookingList({ reloadKey, onChanged }) {
   const [bookings, setBookings] = useState([]);
+  const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
 
-  async function fetchBookings() {
-    setLoading(true);
-    try {
-      const { data } = await api.get('/bookings');
-      setBookings(data || []);
-    } catch (err) {
-      console.error(err);
-    } finally {
-      setLoading(false);
-    }
-  }
-
   useEffect(() => {
-    fetchBookings();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    const controller = new AbortController();
+    const { signal } = controller;
+    setLoading(true);
+    setError('');
+    api.get('/bookings', { signal })
+      .then(({ data }) => setBookings(data))
+      .catch(() => { if (!signal.aborted) setError('Could not load bookings.'); })
+      .finally(() => { if (!signal.aborted) setLoading(false); });
+    return () => controller.abort();
   }, [reloadKey]);
 
   async function updateStatus(id, status) {
+    setError('');
     try {
       await api.patch(`/bookings/${id}/status`, { status });
-      fetchBookings();
+      onChanged();
     } catch (err) {
-      alert('Failed to update status');
+      setError(err.response?.data?.message || 'Could not update status.');
     }
   }
 
   async function remove(id) {
     if (!confirm('Delete this booking?')) return;
+    setError('');
     try {
       await api.delete(`/bookings/${id}`);
-      setBookings((arr) => arr.filter((b) => b._id !== id));
+      onChanged();
     } catch (err) {
-      alert('Failed to delete');
+      setError(err.response?.data?.message || 'Could not delete booking.');
     }
   }
 
@@ -52,8 +51,9 @@ export default function BookingList({ reloadKey }) {
 
   return (
     <div>
+      {error && <p className="error" role="alert">{error}</p>}
       {loading && <div className="muted">Loading...</div>}
-      {!loading && bookings.length === 0 && <div className="muted">No bookings yet.</div>}
+      {!loading && !error && bookings.length === 0 && <div className="muted">No bookings yet.</div>}
 
       {['pending', 'in-progress', 'completed', 'cancelled'].map((status) => (
         <div key={status} className="card">
@@ -70,7 +70,7 @@ export default function BookingList({ reloadKey }) {
                   {b.items && Object.keys(b.items).length > 0 && (
                     <div style={{ marginTop: 4 }}>
                       <div className="muted">Items:</div>
-                      {Object.entries(b.items).map(([item, qty]) => 
+                      {Object.entries(b.items).map(([item, qty]) =>
                         qty > 0 ? (
                           <div key={item} style={{ fontSize: '13px', marginLeft: 8 }}>
                             {item}: {qty}
@@ -79,11 +79,11 @@ export default function BookingList({ reloadKey }) {
                       )}
                     </div>
                   )}
-                  <div>Pickup: {new Date(b.pickupDate).toLocaleDateString()}</div>
+                  <div>Pickup: {pickupDate.format(new Date(b.pickupDate))}{b.pickupSlot && ' · ' + b.pickupSlot + ' IST'}</div>
                   <div>Price: <strong>{INR.format(b.price || 0)}</strong></div>
                 </div>
                 <div className="actions">
-                  <select value={b.status} onChange={(e) => updateStatus(b._id, e.target.value)}>
+                  <select aria-label={'Status for ' + b.name} value={b.status} onChange={(e) => updateStatus(b._id, e.target.value)}>
                     {STATUSES.map((s) => (
                       <option key={s} value={s}>{s}</option>
                     ))}

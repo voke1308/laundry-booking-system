@@ -13,3 +13,11 @@ button:disabled { background: #93c5fd; cursor: not-allowed; }
 .list { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 12px; }
 .badge { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 12px; background: #e5e7eb; margin-left: 8px; }
 .actions { display: flex; gap: 8px; margin-top: 8px; }
+
+* { box-sizing: border-box; }
+fieldset { margin: 16px 0; border: 1px solid #d1d5db; border-radius: 8px; }
+.items { display: grid; grid-template-columns: repeat(auto-fit, minmax(135px, 1fr)); gap: 12px; }
+.item-name { text-transform: capitalize; }
+.form-footer { display: flex; gap: 16px; align-items: center; justify-content: space-between; }
+.error { color: #a61b1b; }
+@media (max-width: 620px) { .row { display: block; } .list { grid-template-columns: minmax(0, 1fr); } }
